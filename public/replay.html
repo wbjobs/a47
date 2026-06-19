@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Charles - 比赛回放</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      color: #fff;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 1400px;
+      width: 100%;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      text-align: center;
+      font-size: 2.2em;
+      background: linear-gradient(45deg, #e94560, #0f3460);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .back-link {
+      padding: 8px 20px;
+      background: #2a2a4a;
+      color: white;
+      text-decoration: none;
+      border-radius: 8px;
+      font-size: 14px;
+      transition: all 0.3s;
+    }
+
+    .back-link:hover {
+      background: #3a3a5a;
+      transform: translateY(-1px);
+    }
+
+    .subtitle {
+      text-align: center;
+      color: #a0a0a0;
+      margin-bottom: 20px;
+    }
+
+    .replay-layout {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 1200px) {
+      .replay-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .game-wrapper {
+      background: #0f0f23;
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+    }
+
+    canvas {
+      display: block;
+      margin: 0 auto;
+      border: 2px solid #2a2a4a;
+      border-radius: 8px;
+      background: #1a1a2e;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+      gap: 15px;
+      margin-bottom: 15px;
+    }
+
+    .stat-card {
+      background: #16213e;
+      padding: 12px;
+      border-radius: 8px;
+      text-align: center;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: #888;
+      margin-bottom: 5px;
+    }
+
+    .stat-value {
+      font-size: 20px;
+      font-weight: bold;
+      color: #55efc4;
+    }
+
+    .health-bar {
+      width: 100%;
+      height: 8px;
+      background: #2a2a4a;
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 5px;
+    }
+
+    .health-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #e94560, #ff6b6b);
+      transition: width 0.3s ease;
+    }
+
+    .powerups {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      margin-top: 10px;
+    }
+
+    .powerup {
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      background: #2a2a4a;
+      opacity: 0.3;
+      transition: all 0.3s ease;
+    }
+
+    .powerup.active {
+      opacity: 1;
+    }
+
+    .powerup.shield {
+      background: linear-gradient(45deg, #0984e3, #74b9ff);
+    }
+
+    .powerup.machinegun {
+      background: linear-gradient(45deg, #fdcb6e, #e17055);
+    }
+
+    .powerup.exclamation {
+      background: linear-gradient(45deg, #6c5ce7, #a29bfe);
+    }
+
+    .connection-status {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 8px;
+    }
+
+    .status-connected {
+      background: #00b894;
+      box-shadow: 0 0 10px #00b894;
+    }
+
+    .status-disconnected {
+      background: #e94560;
+    }
+
+    .status-connecting {
+      background: #fdcb6e;
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    .playback-controls {
+      background: #16213e;
+      border-radius: 12px;
+      padding: 20px;
+      margin-top: 15px;
+    }
+
+    .progress-container {
+      margin-bottom: 15px;
+    }
+
+    .progress-info {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #888;
+      margin-bottom: 8px;
+    }
+
+    .progress-bar-wrapper {
+      position: relative;
+      width: 100%;
+      height: 10px;
+      background: #2a2a4a;
+      border-radius: 5px;
+      cursor: pointer;
+      overflow: visible;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #e94560, #ff6b6b);
+      border-radius: 5px;
+      transition: width 0.05s linear;
+    }
+
+    .progress-bar-handle {
+      position: absolute;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: 18px;
+      height: 18px;
+      background: #fff;
+      border-radius: 50%;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+      cursor: grab;
+      transition: transform 0.1s;
+    }
+
+    .progress-bar-handle:hover {
+      transform: translate(-50%, -50%) scale(1.2);
+    }
+
+    .event-markers {
+      position: relative;
+      height: 20px;
+      margin-top: 5px;
+    }
+
+    .event-marker {
+      position: absolute;
+      top: 0;
+      transform: translateX(-50%);
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      cursor: pointer;
+      transition: transform 0.2s;
+      z-index: 2;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+    }
+
+    .event-marker:hover {
+      transform: translateX(-50%) scale(1.5);
+    }
+
+    .event-marker.shield { background: #0984e3; }
+    .event-marker.machinegun { background: #fdcb6e; }
+    .event-marker.exclamation { background: #a29bfe; }
+    .event-marker.item { background: #00b894; }
+    .event-marker.damage { background: #e94560; }
+    .event-marker.gameover { background: #ff0000; }
+    .event-marker.bullet { background: #e17055; }
+
+    .control-buttons {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      gap: 10px;
+      margin-top: 15px;
+    }
+
+    .control-btn {
+      padding: 10px 18px;
+      font-size: 14px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #2a2a4a;
+      color: white;
+      transition: all 0.3s;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .control-btn:hover {
+      background: #3a3a5a;
+    }
+
+    .control-btn.primary {
+      background: linear-gradient(45deg, #e94560, #ff6b6b);
+    }
+
+    .control-btn.primary:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 5px 15px rgba(233, 69, 96, 0.4);
+    }
+
+    .control-btn.speed {
+      min-width: 50px;
+      justify-content: center;
+    }
+
+    .control-btn.active {
+      background: #00b894;
+    }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .panel {
+      background: #0f0f23;
+      border-radius: 12px;
+      padding: 15px;
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+    }
+
+    .panel-title {
+      font-size: 14px;
+      font-weight: bold;
+      color: #888;
+      margin-bottom: 10px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .replay-stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .metric-item {
+      background: #16213e;
+      padding: 10px;
+      border-radius: 6px;
+      font-size: 11px;
+    }
+
+    .metric-label {
+      color: #888;
+      font-size: 10px;
+      margin-bottom: 2px;
+    }
+
+    .metric-value {
+      font-weight: bold;
+      color: #55efc4;
+      font-size: 16px;
+    }
+
+    .event-list {
+      max-height: 280px;
+      overflow-y: auto;
+    }
+
+    .event-item {
+      background: #16213e;
+      padding: 10px;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.2s;
+      border-left: 3px solid #55efc4;
+    }
+
+    .event-item:hover {
+      background: #1e2d4e;
+      transform: translateX(2px);
+    }
+
+    .event-item.shield { border-left-color: #0984e3; }
+    .event-item.machinegun { border-left-color: #fdcb6e; }
+    .event-item.exclamation { border-left-color: #a29bfe; }
+    .event-item.item { border-left-color: #00b894; }
+    .event-item.damage { border-left-color: #e94560; }
+    .event-item.gameover { border-left-color: #ff0000; background: #3d1a1a; }
+    .event-item.bullet { border-left-color: #e17055; }
+
+    .event-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+
+    .event-time {
+      font-size: 10px;
+      color: #888;
+      font-weight: bold;
+    }
+
+    .event-type {
+      font-size: 10px;
+      font-weight: bold;
+      opacity: 0.8;
+    }
+
+    .event-description {
+      color: #ddd;
+      line-height: 1.3;
+    }
+
+    .heatmap-toggle {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .toggle-btn {
+      flex: 1;
+      padding: 8px;
+      font-size: 12px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      background: #2a2a4a;
+      color: white;
+      transition: all 0.2s;
+    }
+
+    .toggle-btn.active {
+      background: #6c5ce7;
+    }
+
+    .heatmap-canvas-wrapper {
+      position: relative;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .no-data {
+      color: #666;
+      text-align: center;
+      padding: 30px 10px;
+    }
+
+    .loading-spinner {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 40px;
+      color: #888;
+    }
+
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border: 4px solid #2a2a4a;
+      border-top-color: #e94560;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin-bottom: 15px;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .session-select {
+      padding: 10px;
+      background: #16213e;
+      border-radius: 8px;
+      margin-bottom: 10px;
+    }
+
+    .session-info {
+      font-size: 12px;
+      color: #888;
+    }
+
+    .session-id {
+      color: #55efc4;
+      font-family: monospace;
+      font-size: 11px;
+      word-break: break-all;
+    }
+
+    .load-btn {
+      width: 100%;
+      padding: 10px;
+      font-size: 14px;
+      margin-top: 10px;
+    }
+
+    .playback-controls-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .current-time {
+      font-size: 24px;
+      font-weight: bold;
+      color: #55efc4;
+      font-family: monospace;
+    }
+
+    .total-time {
+      font-size: 14px;
+      color: #888;
+    }
+
+    .loading-progress {
+      width: 100%;
+      height: 4px;
+      background: #2a2a4a;
+      border-radius: 2px;
+      overflow: hidden;
+      margin: 10px 0;
+    }
+
+    .loading-progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #6c5ce7, #a29bfe);
+      transition: width 0.3s;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <a href="/" class="back-link">← 返回游戏</a>
+      <h1>🎬 比赛回放</h1>
+      <div></div>
+    </div>
+    <p class="subtitle">
+      <span class="connection-status status-disconnected" id="statusDot"></span>
+      <span id="statusText">未连接 - 等待加载回放数据...</span>
+    </p>
+
+    <div class="replay-layout">
+      <div class="game-wrapper">
+        <div id="replayContainer" style="display: none;">
+          <div class="stats">
+            <div class="stat-card">
+              <div class="stat-label">分数</div>
+              <div class="stat-value" id="score">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">生命值</div>
+              <div class="stat-value" id="health">100</div>
+              <div class="health-bar">
+                <div class="health-fill" id="healthFill" style="width: 100%"></div>
+              </div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">帧数</div>
+              <div class="stat-value" id="frame">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">小球数量</div>
+              <div class="stat-value" id="ballCount">0</div>
+            </div>
+          </div>
+
+          <canvas id="replayCanvas" width="800" height="600"></canvas>
+
+          <div class="powerups">
+            <div class="powerup shield" id="shieldStatus">🛡️ 防护罩</div>
+            <div class="powerup machinegun" id="machineGunStatus">🔫 机关枪</div>
+            <div class="powerup exclamation" id="exclamationStatus">❗ 惊叹号</div>
+          </div>
+
+          <div class="playback-controls">
+            <div class="playback-controls-header">
+              <div class="current-time" id="currentTimeDisplay">00:00.000</div>
+              <div class="total-time" id="totalTimeDisplay">/ 00:00.000</div>
+            </div>
+
+            <div class="progress-container">
+              <div class="progress-info">
+              </div>
+              <div class="progress-bar-wrapper" id="progressBar">
+                <div class="progress-bar-fill" id="progressFill" style="width: 0%"></div>
+                <div class="progress-bar-handle" id="progressHandle" style="left: 0%"></div>
+                <div class="event-markers" id="eventMarkers"></div>
+              </div>
+            </div>
+
+            <div class="control-buttons">
+              <button class="control-btn" id="skipBackBtn">⏮</button>
+              <button class="control-btn primary" id="playPauseBtn">▶ 播放</button>
+              <button class="control-btn" id="skipForwardBtn">⏭</button>
+              <div style="width: 1px; height: 24px; background: #2a2a4a; margin: 0 8px;"></div>
+              <button class="control-btn speed" data-speed="0.25">0.25x</button>
+              <button class="control-btn speed" data-speed="0.5">0.5x</button>
+              <button class="control-btn speed active" data-speed="1">1x</button>
+              <button class="control-btn speed" data-speed="2">2x</button>
+              <button class="control-btn speed" data-speed="4">4x</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="loadingContainer" class="loading-spinner">
+          <div class="spinner"></div>
+          <div>等待游戏数据加载中，请先在主页面开始一局游戏...</div>
+          <div class="session-select" style="margin-top: 20px;">
+            <div class="session-info">当前会话</div>
+            <div class="session-id" id="sessionIdDisplay">—</div>
+            <div class="session-info" id="recordCountDisplay" style="margin-top: 8px;">已记录帧数: 0</div>
+            <button class="control-btn load-btn" id="loadReplayBtn">🔄 加载回放数据</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar">
+        <div class="panel">
+          <div class="panel-title">📊 比赛统计</div>
+          <div class="replay-stats" id="replayStats">
+            <div class="metric-item">
+              <div class="metric-label">总时长</div>
+              <div class="metric-value" id="statDuration">0s</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">总帧数</div>
+              <div class="metric-value" id="statFrames">0</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">最终得分</div>
+              <div class="metric-value" id="statScore">0</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">移动距离</div>
+              <div class="metric-value" id="statDistance">0</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">拾取道具</div>
+              <div class="metric-value" id="statItems">0</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">击毁小球</div>
+              <div class="metric-value" id="statBalls">0</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">造成伤害</div>
+              <div class="metric-value" id="statDealt">0</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">受到伤害</div>
+              <div class="metric-value" id="statTaken">0</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">🔥 策略热力图</div>
+          <div class="heatmap-toggle">
+            <button class="toggle-btn active" id="toggleHeatmap">显示热力图</button>
+            <button class="toggle-btn" id="togglePath">显示轨迹</button>
+          </div>
+          <div class="heatmap-canvas-wrapper">
+            <canvas id="heatmapCanvas" width="310" height="233"></canvas>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">📝 事件时间轴</div>
+          <div class="event-list" id="eventList">
+            <div class="no-data">暂无事件数据</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="replay.js"></script>
+</body>
+</html>

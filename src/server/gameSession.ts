@@ -1,6 +1,6 @@
 import { GameEngine, CollisionStats } from '../game/engine';
 import { AIController, AIPerformanceStats } from '../ai/controller';
-import { FrameRecorder } from './frameRecorder';
+import { FrameRecorder, ReplayMetadata, FrameRecord } from './frameRecorder';
 import { GameState } from '../game/types';
 
 export interface PerformanceMetrics {
@@ -346,5 +346,38 @@ export class GameSession {
     this.totalFrameTime = 0;
     this.lastMetrics = null;
     this.start();
+  }
+
+  getReplayMetadata(): ReplayMetadata {
+    return this.recorder.getReplayMetadata();
+  }
+
+  getReplayFrames(startFrame: number = 0, endFrame?: number, frameStep: number = 1): FrameRecord[] {
+    const allRecords = this.recorder.getRecords();
+    if (allRecords.length === 0) return [];
+
+    const firstFrame = allRecords[0].state.frame;
+    const adjustedStart = Math.max(0, startFrame - firstFrame);
+    const adjustedEnd = endFrame !== undefined 
+      ? Math.min(allRecords.length, endFrame - firstFrame)
+      : allRecords.length;
+
+    const result: FrameRecord[] = [];
+    for (let i = adjustedStart; i < adjustedEnd; i += frameStep) {
+      if (i >= 0 && i < allRecords.length) {
+        result.push(allRecords[i]);
+      }
+    }
+    return result;
+  }
+
+  getFrameAtIndex(index: number): FrameRecord | null {
+    const allRecords = this.recorder.getRecords();
+    if (index < 0 || index >= allRecords.length) return null;
+    return allRecords[index];
+  }
+
+  hasRecording(): boolean {
+    return this.recorder.getRecordCount() > 0;
   }
 }

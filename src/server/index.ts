@@ -3,6 +3,7 @@ import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
 import { GameSession, PerformanceMetrics, AlertEvent } from './gameSession';
+import { FrameRecord, ReplayMetadata } from './frameRecorder';
 import { GameState } from '../game/types';
 
 interface ClientMessage {
@@ -64,6 +65,16 @@ export class AIServer {
     this.wss.on('connection', (ws: WebSocket) => {
       console.log('New client connected');
 
+      if (!this.clientSessions.has(ws) && this.sessions.size === 1) {
+        const sessionId = Array.from(this.sessions.keys())[0];
+        this.clientSessions.set(ws, sessionId);
+        this.sendMessage(ws, {
+          type: 'session_started',
+          data: { sessionId },
+        });
+        console.log(`Auto-associated client to existing session: ${sessionId.substring(0, 15)}...`);
+      }
+
       ws.on('message', (message: string) => {
         try {
           const msg: ClientMessage = JSON.parse(message);
@@ -122,6 +133,15 @@ export class AIServer {
         break;
       case 'get_alerts':
         this.handleGetAlerts(ws);
+        break;
+      case 'get_replay_metadata':
+        this.handleGetReplayMetadata(ws);
+        break;
+      case 'get_replay_frames':
+        this.handleGetReplayFrames(ws, msg.data);
+        break;
+      case 'get_frame_at_index':
+        this.handleGetFrameAtIndex(ws, msg.data);
         break;
       default:
         this.sendError(ws, `Unknown message type: ${msg.type}`);
@@ -438,6 +458,73 @@ export class AIServer {
       type: 'error',
       data: { message },
     });
+  }
+
+  private handleGetReplayMetadata(ws: WebSocket): void {
+    const sessionId = this.clientSessions.get(ws);
+    if (!sessionId) {
+      this.sendError(ws, 'No active session');
+      return;
+    }
+
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      const metadata = session.getReplayMetadata();
+      this.sendMessage(ws, {
+        type: 'replay_metadata',
+        data: metadata,
+      });
+    }
+  }
+
+  private handleGetReplayFrames(ws: WebSocket, data: any): void {
+    const sessionId = this.clientSessions.get(ws);
+    if (!sessionId) {
+      this.sendError(ws, 'No active session');
+      return;
+    }
+
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      const startFrame = data?.startFrame || 0;
+      const endFrame = data?.endFrame;
+      const frameStep = data?.frameStep || 1;
+      const frames = session.getReplayFrames(startFrame, endFrame, frameStep);
+      
+      this.sendMessage(ws, {
+        type: 'replay_frames',
+        data: {
+          sessionId,
+          frameCount: frames.length,
+          startFrame,
+          endFrame,
+          frameStep,
+          frames,
+        },
+      });
+    }
+  }
+
+  private handleGetFrameAtIndex(ws: WebSocket, data: any): void {
+    const sessionId = this.clientSessions.get(ws);
+    if (!sessionId) {
+      this.sendError(ws, 'No active session');
+      return;
+    }
+
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      const index = data?.index || 0;
+      const frame = session.getFrameAtIndex(index);
+      this.sendMessage(ws, {
+        type: 'replay_frame',
+        data: {
+          sessionId,
+          index,
+          frame,
+        },
+      });
+    }
   }
 
   start(): void {

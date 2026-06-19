@@ -1,13 +1,18 @@
 import { Vector2, Player, Ball, Item, Bullet, GameState, GameConfig, DEFAULT_CONFIG, ExclamationEvent, ItemType, BallType } from './types';
+import { QuadTree } from './quadTree';
 
 function generateId(): string {
   return Math.random().toString(36).substring(2, 11);
 }
 
-function distance(a: Vector2, b: Vector2): number {
+function distanceSq(a: Vector2, b: Vector2): number {
   const dx = a.x - b.x;
   const dy = a.y - b.y;
-  return Math.sqrt(dx * dx + dy * dy);
+  return dx * dx + dy * dy;
+}
+
+function distance(a: Vector2, b: Vector2): number {
+  return Math.sqrt(distanceSq(a, b));
 }
 
 function normalize(v: Vector2): Vector2 {
@@ -159,6 +164,13 @@ function createExclamationEvent(config: GameConfig, frame: number): ExclamationE
   };
 }
 
+export interface CollisionStats {
+  playerBallChecks: number;
+  playerItemChecks: number;
+  bulletBallChecks: number;
+  totalTime: number;
+}
+
 export class GameEngine {
   private config: GameConfig;
   private state: GameState;
@@ -167,10 +179,37 @@ export class GameEngine {
   private lastExclamation: number = 0;
   private frameCount: number = 0;
   private frameInterval: number;
+  private ballQuadTree: QuadTree<Ball>;
+  private itemQuadTree: QuadTree<Item>;
+  private bulletQuadTree: QuadTree<Bullet>;
+  private collisionStats: CollisionStats = {
+    playerBallChecks: 0,
+    playerItemChecks: 0,
+    bulletBallChecks: 0,
+    totalTime: 0,
+  };
 
   constructor(config: Partial<GameConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
     this.frameInterval = 1000 / this.config.fps;
+    this.ballQuadTree = new QuadTree<Ball>({
+      x: 0,
+      y: 0,
+      width: this.config.width,
+      height: this.config.height,
+    });
+    this.itemQuadTree = new QuadTree<Item>({
+      x: 0,
+      y: 0,
+      width: this.config.width,
+      height: this.config.height,
+    });
+    this.bulletQuadTree = new QuadTree<Bullet>({
+      x: 0,
+      y: 0,
+      width: this.config.width,
+      height: this.config.height,
+    });
     this.state = this.createInitialState();
   }
 
@@ -205,6 +244,10 @@ export class GameEngine {
     return { ...this.config };
   }
 
+  getCollisionStats(): CollisionStats {
+    return { ...this.collisionStats };
+  }
+
   setPlayerDirection(direction: Vector2): void {
     const normalized = normalize(direction);
     this.state.player.direction = normalized;
@@ -234,9 +277,8 @@ export class GameEngine {
     this.updatePlayer(dt);
     this.updateBalls(dt);
     this.updateBullets(dt);
-    this.updateItems();
     this.updatePowerups(dt);
-    this.checkCollisions();
+    this.checkCollisionsOptimized();
     this.spawnEntities();
     this.updateExclamationEvents();
 
@@ -324,9 +366,6 @@ export class GameEngine {
     }
   }
 
-  private updateItems(): void {
-  }
-
   private updatePowerups(dt: number): void {
     const player = this.state.player;
 
@@ -357,50 +396,101 @@ export class GameEngine {
     }
   }
 
-  private checkCollisions(): void {
+  private rebuildQuadTrees(): void {
+    this.ballQuadTree.clear();
+    this.itemQuadTree.clear();
+    this.bulletQuadTree.clear();
+
+    this.ballQuadTree.insertAll(this.state.balls);
+    this.itemQuadTree.insertAll(this.state.items);
+    this.bulletQuadTree.insertAll(this.state.bullets);
+  }
+
+  private checkCollisionsOptimized(): void {
+    const startTime = performance.now();
     const player = this.state.player;
 
-    for (let i = this.state.balls.length - 1; i >= 0; i--) {
-      const ball = this.state.balls[i];
-      const dist = distance(player.position, ball.position);
+    this.rebuildQuadTrees();
 
-      if (dist < player.radius + ball.radius) {
+    this.collisionStats.playerBallChecks = 0;
+    this.collisionStats.playerItemChecks = 0;
+    this.collisionStats.bulletBallChecks = 0;
+
+    const nearbyBalls = this.ballQuadTree.retrieveInRadius(player.position, player.radius + 30);
+    for (let i = nearbyBalls.length - 1; i >= 0; i--) {
+      const ball = nearbyBalls[i];
+      this.collisionStats.playerBallChecks++;
+
+      const distSq = distanceSq(player.position, ball.position);
+      const radiusSum = player.radius + ball.radius;
+
+      if (distSq < radiusSum * radiusSum) {
         if (!player.shieldActive) {
           player.health -= ball.damage;
         }
-        this.state.balls.splice(i, 1);
+
+        const fullIndex = this.state.balls.findIndex(b => b.id === ball.id);
+        if (fullIndex !== -1) {
+          this.state.balls.splice(fullIndex, 1);
+        }
         this.state.score += 5;
         player.score = this.state.score;
       }
     }
 
-    for (let i = this.state.items.length - 1; i >= 0; i--) {
-      const item = this.state.items[i];
-      const dist = distance(player.position, item.position);
+    const nearbyItems = this.itemQuadTree.retrieveInRadius(player.position, player.radius + 20);
+    for (let i = nearbyItems.length - 1; i >= 0; i--) {
+      const item = nearbyItems[i];
+      this.collisionStats.playerItemChecks++;
 
-      if (dist < player.radius + item.radius) {
+      const distSq = distanceSq(player.position, item.position);
+      const radiusSum = player.radius + item.radius;
+
+      if (distSq < radiusSum * radiusSum) {
         this.applyItem(item);
-        this.state.items.splice(i, 1);
+
+        const fullIndex = this.state.items.findIndex(it => it.id === item.id);
+        if (fullIndex !== -1) {
+          this.state.items.splice(fullIndex, 1);
+        }
         this.state.score += 20;
         player.score = this.state.score;
       }
     }
 
-    for (let bi = this.state.bullets.length - 1; bi >= 0; bi--) {
-      const bullet = this.state.bullets[bi];
-      for (let bai = this.state.balls.length - 1; bai >= 0; bai--) {
-        const ball = this.state.balls[bai];
-        const dist = distance(bullet.position, ball.position);
+    const checkedPairs: Set<string> = new Set();
+    for (const bullet of this.state.bullets) {
+      const nearbyBallsForBullet = this.ballQuadTree.retrieveInRadius(bullet.position, bullet.radius + 25);
 
-        if (dist < bullet.radius + ball.radius) {
-          this.state.bullets.splice(bi, 1);
-          this.state.balls.splice(bai, 1);
+      for (const ball of nearbyBallsForBullet) {
+        const pairKey = bullet.id + '_' + ball.id;
+        if (checkedPairs.has(pairKey)) continue;
+        checkedPairs.add(pairKey);
+
+        this.collisionStats.bulletBallChecks++;
+
+        const distSq = distanceSq(bullet.position, ball.position);
+        const radiusSum = bullet.radius + ball.radius;
+
+        if (distSq < radiusSum * radiusSum) {
+          const bulletIndex = this.state.bullets.findIndex(b => b.id === bullet.id);
+          const ballIndex = this.state.balls.findIndex(b => b.id === ball.id);
+
+          if (bulletIndex !== -1) {
+            this.state.bullets.splice(bulletIndex, 1);
+          }
+          if (ballIndex !== -1) {
+            this.state.balls.splice(ballIndex, 1);
+          }
+
           this.state.score += 10;
           player.score = this.state.score;
           break;
         }
       }
     }
+
+    this.collisionStats.totalTime = performance.now() - startTime;
   }
 
   private applyItem(item: Item): void {
@@ -448,9 +538,10 @@ export class GameEngine {
 
     for (let i = this.state.exclamationEvents.length - 1; i >= 0; i--) {
       const event = this.state.exclamationEvents[i];
-      const dist = distance(player.position, event.position);
+      const distSq = distanceSq(player.position, event.position);
+      const threshold = player.radius + 20;
 
-      if (dist < player.radius + 20 && !event.triggered) {
+      if (distSq < threshold * threshold && !event.triggered) {
         event.triggered = true;
         this.triggerExclamation(event);
         this.state.exclamationEvents.splice(i, 1);

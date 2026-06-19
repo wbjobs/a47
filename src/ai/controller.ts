@@ -1,9 +1,14 @@
 import { Vector2, GameState, Ball, Item, ExclamationEvent } from '../game/types';
+import { QuadTree } from '../game/quadTree';
 
-function distance(a: Vector2, b: Vector2): number {
+function distanceSq(a: Vector2, b: Vector2): number {
   const dx = a.x - b.x;
   const dy = a.y - b.y;
-  return Math.sqrt(dx * dx + dy * dy);
+  return dx * dx + dy * dy;
+}
+
+function distance(a: Vector2, b: Vector2): number {
+  return Math.sqrt(distanceSq(a, b));
 }
 
 function normalize(v: Vector2): Vector2 {
@@ -27,21 +32,45 @@ export interface AIDecision {
   targetExclamationId: string | null;
 }
 
+export interface AIPerformanceStats {
+  decisionTime: number;
+  timeoutCount: number;
+  totalDecisions: number;
+  ballCount: number;
+  checksPerformed: number;
+  earlyExit: boolean;
+}
+
 export class AIController {
   private decision: AIDecision;
   private lastDecisionTime: number = 0;
-  private decisionInterval: number = 100;
+  private decisionInterval: number = 20;
+  private maxDecisionTime: number = 15;
+  private timeoutCount: number = 0;
+  private totalDecisions: number = 0;
+  private lastPerformance: AIPerformanceStats | null = null;
+  private ballQuadTree: QuadTree<Ball>;
+  private fallbackDirection: Vector2 = { x: 0, y: 0 };
 
-  constructor() {
+  constructor(width: number = 800, height: number = 600) {
     this.decision = {
       direction: { x: 0, y: 0 },
       activateShield: false,
       activateMachineGun: false,
       targetExclamationId: null,
     };
+    this.ballQuadTree = new QuadTree<Ball>({
+      x: 0,
+      y: 0,
+      width,
+      height,
+    });
   }
 
   makeDecision(state: GameState): AIDecision {
+    const startTime = performance.now();
+    this.totalDecisions++;
+
     const now = Date.now();
     if (now - this.lastDecisionTime < this.decisionInterval) {
       return this.decision;
@@ -51,53 +80,217 @@ export class AIController {
     const player = state.player;
     const playerPos = player.position;
 
-    const avoidanceVector = this.calculateAvoidanceVector(state.balls, playerPos, state.width, state.height);
-    const itemVector = this.calculateItemTargetVector(state.items, playerPos, player.health, player.shieldActive, player.machineGunActive);
-    const exclamationVector = this.calculateExclamationVector(state.exclamationEvents, playerPos);
+    let earlyExit = false;
+    let checksPerformed = 0;
 
-    let moveVector = { x: 0, y: 0 };
+    try {
+      this.ballQuadTree.clear();
+      this.ballQuadTree.insertAll(state.balls);
 
-    const dangerLevel = this.calculateDangerLevel(state.balls, playerPos);
+      const elapsed1 = performance.now() - startTime;
+      if (elapsed1 > this.maxDecisionTime) {
+        throw new Error('Timeout during quad tree build');
+      }
 
-    if (dangerLevel > 0.7) {
-      moveVector = addVectors(moveVector, scaleVector(avoidanceVector, 2.5));
-    } else if (dangerLevel > 0.3) {
-      moveVector = addVectors(moveVector, scaleVector(avoidanceVector, 1.5));
+      const dangerLevel = this.calculateDangerLevelFast(state.balls, playerPos, checksPerformed, startTime);
+      checksPerformed++;
+
+      const elapsed2 = performance.now() - startTime;
+      if (elapsed2 > this.maxDecisionTime) {
+        return this.createFallbackDecision(dangerLevel, state, startTime);
+      }
+
+      let moveVector: Vector2;
+
+      if (dangerLevel > 0.7) {
+        const avoidanceVector = this.calculateAvoidanceVectorFast(
+          state.balls,
+          playerPos,
+          state.width,
+          state.height,
+          checksPerformed,
+          startTime
+        );
+        moveVector = scaleVector(avoidanceVector, 2.5);
+      } else {
+        const avoidanceVector = this.calculateAvoidanceVectorFast(
+          state.balls,
+          playerPos,
+          state.width,
+          state.height,
+          checksPerformed,
+          startTime
+        );
+        checksPerformed++;
+
+        const elapsed3 = performance.now() - startTime;
+        if (elapsed3 > this.maxDecisionTime) {
+          moveVector = dangerLevel > 0.3
+            ? scaleVector(avoidanceVector, 1.5)
+            : avoidanceVector;
+          earlyExit = true;
+        } else {
+          moveVector = dangerLevel > 0.3
+            ? scaleVector(avoidanceVector, 1.5)
+            : avoidanceVector;
+
+          if (dangerLevel < 0.6) {
+            const itemVector = this.calculateItemTargetVectorFast(
+              state.items,
+              playerPos,
+              player.health,
+              player.shieldActive,
+              player.machineGunActive,
+              checksPerformed,
+              startTime
+            );
+            checksPerformed++;
+
+            if (itemVector.x !== 0 || itemVector.y !== 0) {
+              moveVector = addVectors(moveVector, scaleVector(itemVector, 1.0));
+            }
+          }
+
+          const elapsed4 = performance.now() - startTime;
+          if (dangerLevel < 0.4 && elapsed4 <= this.maxDecisionTime * 0.8) {
+            const exclamationVector = this.calculateExclamationVectorFast(
+              state.exclamationEvents,
+              playerPos,
+              checksPerformed,
+              startTime
+            );
+            checksPerformed++;
+
+            if (exclamationVector.x !== 0 || exclamationVector.y !== 0) {
+              moveVector = addVectors(moveVector, scaleVector(exclamationVector, 1.2));
+            }
+          }
+        }
+      }
+
+      const elapsed5 = performance.now() - startTime;
+      if (elapsed5 > this.maxDecisionTime) {
+        moveVector = this.boundaryRepulsionFast(moveVector, playerPos, state.width, state.height);
+        this.decision.direction = normalize(moveVector);
+        this.fallbackDirection = this.decision.direction;
+        this.recordPerformance(startTime, state, checksPerformed, true);
+        return this.decision;
+      }
+
+      if (moveVector.x === 0 && moveVector.y === 0) {
+        const wanderAngle = Math.sin(now * 0.001) * 0.5 + Math.cos(now * 0.0013) * 0.5;
+        moveVector = { x: Math.cos(wanderAngle), y: Math.sin(wanderAngle) };
+      }
+
+      moveVector = this.boundaryRepulsionFast(moveVector, playerPos, state.width, state.height);
+      this.decision.direction = normalize(moveVector);
+      this.fallbackDirection = this.decision.direction;
+
+      const elapsed6 = performance.now() - startTime;
+      if (elapsed6 <= this.maxDecisionTime * 0.9) {
+        this.decision.activateShield = this.shouldActivateShield(state, dangerLevel);
+        this.decision.activateMachineGun = this.shouldActivateMachineGun(state);
+
+        const nearestExclamation = this.findNearestExclamationFast(
+          state.exclamationEvents,
+          playerPos
+        );
+        this.decision.targetExclamationId = nearestExclamation ? nearestExclamation.id : null;
+      }
+
+      this.recordPerformance(startTime, state, checksPerformed, earlyExit);
+      return this.decision;
+
+    } catch (error) {
+      this.timeoutCount++;
+      this.decision.direction = this.fallbackDirection;
+      this.decision.activateShield = this.shouldActivateShield(state, 0.8);
+      this.decision.activateMachineGun = this.shouldActivateMachineGun(state);
+      this.recordPerformance(startTime, state, checksPerformed, true);
+      return this.decision;
+    }
+  }
+
+  private createFallbackDecision(
+    dangerLevel: number,
+    state: GameState,
+    startTime: number
+  ): AIDecision {
+    this.timeoutCount++;
+
+    if (dangerLevel > 0.5) {
+      const player = state.player;
+      const center = { x: state.width / 2, y: state.height / 2 };
+      const toCenter = normalize({
+        x: center.x - player.position.x,
+        y: center.y - player.position.y,
+      });
+      this.decision.direction = toCenter;
+    } else {
+      this.decision.direction = this.fallbackDirection;
     }
 
-    if (dangerLevel < 0.6 && itemVector.x !== 0 || itemVector.y !== 0) {
-      moveVector = addVectors(moveVector, scaleVector(itemVector, 1.0));
-    }
-
-    if (dangerLevel < 0.4 && exclamationVector.x !== 0 || exclamationVector.y !== 0) {
-      moveVector = addVectors(moveVector, scaleVector(exclamationVector, 1.2));
-    }
-
-    if (moveVector.x === 0 && moveVector.y === 0) {
-      const wanderAngle = Math.sin(now * 0.001) * 0.5 + Math.cos(now * 0.0013) * 0.5;
-      moveVector = { x: Math.cos(wanderAngle), y: Math.sin(wanderAngle) };
-    }
-
-    moveVector = this.boundaryRepulsion(moveVector, playerPos, state.width, state.height);
-    this.decision.direction = normalize(moveVector);
-
-    this.decision.activateShield = this.shouldActivateShield(state);
+    this.decision.activateShield = this.shouldActivateShield(state, dangerLevel);
     this.decision.activateMachineGun = this.shouldActivateMachineGun(state);
+    this.decision.targetExclamationId = null;
 
-    const nearestExclamation = this.findNearestExclamation(state.exclamationEvents, playerPos);
-    this.decision.targetExclamationId = nearestExclamation ? nearestExclamation.id : null;
-
+    this.recordPerformance(startTime, state, 0, true);
     return this.decision;
   }
 
-  private calculateAvoidanceVector(balls: Ball[], playerPos: Vector2, width: number, height: number): Vector2 {
+  private recordPerformance(
+    startTime: number,
+    state: GameState,
+    checksPerformed: number,
+    earlyExit: boolean
+  ): void {
+    this.lastPerformance = {
+      decisionTime: performance.now() - startTime,
+      timeoutCount: this.timeoutCount,
+      totalDecisions: this.totalDecisions,
+      ballCount: state.balls.length,
+      checksPerformed,
+      earlyExit,
+    };
+  }
+
+  getLastPerformance(): AIPerformanceStats | null {
+    return this.lastPerformance ? { ...this.lastPerformance } : null;
+  }
+
+  getTimeoutCount(): number {
+    return this.timeoutCount;
+  }
+
+  private checkTimeout(startTime: number, checks: number, maxChecks: number = 100): boolean {
+    if (checks > maxChecks) return true;
+    return performance.now() - startTime > this.maxDecisionTime;
+  }
+
+  private calculateAvoidanceVectorFast(
+    balls: Ball[],
+    playerPos: Vector2,
+    width: number,
+    height: number,
+    checksPerformed: number,
+    startTime: number
+  ): Vector2 {
     let avoidance = { x: 0, y: 0 };
+    const threatRadiusSq = 150 * 150;
 
-    for (const ball of balls) {
-      const dist = distance(playerPos, ball.position);
-      const threatRadius = 150;
+    const nearbyBalls = this.ballQuadTree.retrieveInRadius(playerPos, 150);
+    const ballsToCheck = nearbyBalls.length > 0 ? nearbyBalls : balls;
 
-      if (dist < threatRadius) {
+    let checks = 0;
+    for (const ball of ballsToCheck) {
+      checks++;
+      if (this.checkTimeout(startTime, checksPerformed + checks, 30)) break;
+
+      const distSq = distanceSq(playerPos, ball.position);
+
+      if (distSq < threatRadiusSq) {
+        const dist = Math.sqrt(distSq);
+        const threatRadius = 150;
         const dangerWeight = Math.pow(1 - dist / threatRadius, 2);
 
         const toPlayer = {
@@ -107,9 +300,8 @@ export class AIController {
         const normalized = normalize(toPlayer);
 
         const speedFactor = Math.sqrt(ball.velocity.x ** 2 + ball.velocity.y ** 2) / 2;
-
-        const futureDist = this.predictFutureDistance(playerPos, ball, 30);
-        const futureWeight = futureDist < dist ? 1.5 : 1.0;
+        const futureDistSq = this.predictFutureDistanceSq(playerPos, ball, 30);
+        const futureWeight = futureDistSq < distSq ? 1.5 : 1.0;
 
         avoidance.x += normalized.x * dangerWeight * speedFactor * futureWeight;
         avoidance.y += normalized.y * dangerWeight * speedFactor * futureWeight;
@@ -124,26 +316,62 @@ export class AIController {
     return avoidance;
   }
 
-  private predictFutureDistance(playerPos: Vector2, ball: Ball, steps: number): number {
+  private predictFutureDistanceSq(playerPos: Vector2, ball: Ball, steps: number): number {
     const futureBallPos = {
       x: ball.position.x + ball.velocity.x * steps,
       y: ball.position.y + ball.velocity.y * steps,
     };
-    return distance(playerPos, futureBallPos);
+    return distanceSq(playerPos, futureBallPos);
   }
 
-  private calculateItemTargetVector(
+  private calculateDangerLevelFast(
+    balls: Ball[],
+    playerPos: Vector2,
+    checksPerformed: number,
+    startTime: number
+  ): number {
+    let danger = 0;
+    const threatRadiusSq = 200 * 200;
+
+    const nearbyBalls = this.ballQuadTree.retrieveInRadius(playerPos, 200);
+    const ballsToCheck = nearbyBalls.length > 0 ? nearbyBalls : balls.slice(0, 20);
+
+    let checks = 0;
+    for (const ball of ballsToCheck) {
+      checks++;
+      if (this.checkTimeout(startTime, checksPerformed + checks, 20)) break;
+
+      const distSq = distanceSq(playerPos, ball.position);
+
+      if (distSq < threatRadiusSq) {
+        const dist = Math.sqrt(distSq);
+        const threatRadius = 200;
+        danger += Math.pow(1 - dist / threatRadius, 2);
+      }
+    }
+
+    return Math.min(1, danger / 3);
+  }
+
+  private calculateItemTargetVectorFast(
     items: Item[],
     playerPos: Vector2,
     health: number,
     hasShield: boolean,
-    hasMachineGun: boolean
+    hasMachineGun: boolean,
+    checksPerformed: number,
+    startTime: number
   ): Vector2 {
     let bestItem: Item | null = null;
     let bestScore = -Infinity;
 
+    let checks = 0;
     for (const item of items) {
-      const dist = distance(playerPos, item.position);
+      checks++;
+      if (this.checkTimeout(startTime, checksPerformed + checks, 10)) break;
+
+      const distSq = distanceSq(playerPos, item.position);
+      const dist = Math.sqrt(distSq);
       let value = 0;
 
       switch (item.type) {
@@ -177,14 +405,24 @@ export class AIController {
     });
   }
 
-  private calculateExclamationVector(events: ExclamationEvent[], playerPos: Vector2): Vector2 {
+  private calculateExclamationVectorFast(
+    events: ExclamationEvent[],
+    playerPos: Vector2,
+    checksPerformed: number,
+    startTime: number
+  ): Vector2 {
     let bestEvent: ExclamationEvent | null = null;
     let bestScore = -Infinity;
 
+    let checks = 0;
     for (const event of events) {
+      checks++;
+      if (this.checkTimeout(startTime, checksPerformed + checks, 5)) break;
+
       if (event.triggered) continue;
 
-      const dist = distance(playerPos, event.position);
+      const distSq = distanceSq(playerPos, event.position);
+      const dist = Math.sqrt(distSq);
       let value = 0;
 
       switch (event.type) {
@@ -215,15 +453,18 @@ export class AIController {
     });
   }
 
-  private findNearestExclamation(events: ExclamationEvent[], playerPos: Vector2): ExclamationEvent | null {
+  private findNearestExclamationFast(
+    events: ExclamationEvent[],
+    playerPos: Vector2
+  ): ExclamationEvent | null {
     let nearest: ExclamationEvent | null = null;
-    let minDist = Infinity;
+    let minDistSq = Infinity;
 
     for (const event of events) {
       if (event.triggered) continue;
-      const dist = distance(playerPos, event.position);
-      if (dist < minDist) {
-        minDist = dist;
+      const distSq = distanceSq(playerPos, event.position);
+      if (distSq < minDistSq) {
+        minDistSq = distSq;
         nearest = event;
       }
     }
@@ -231,22 +472,12 @@ export class AIController {
     return nearest;
   }
 
-  private calculateDangerLevel(balls: Ball[], playerPos: Vector2): number {
-    let danger = 0;
-
-    for (const ball of balls) {
-      const dist = distance(playerPos, ball.position);
-      const threatRadius = 200;
-
-      if (dist < threatRadius) {
-        danger += Math.pow(1 - dist / threatRadius, 2);
-      }
-    }
-
-    return Math.min(1, danger / 3);
-  }
-
-  private boundaryRepulsion(vector: Vector2, pos: Vector2, width: number, height: number): Vector2 {
+  private boundaryRepulsionFast(
+    vector: Vector2,
+    pos: Vector2,
+    width: number,
+    height: number
+  ): Vector2 {
     const margin = 60;
     const repulsionStrength = 1.5;
     let result = { ...vector };
@@ -266,11 +497,10 @@ export class AIController {
     return result;
   }
 
-  private shouldActivateShield(state: GameState): boolean {
+  private shouldActivateShield(state: GameState, dangerLevel: number): boolean {
     const player = state.player;
     if (player.shieldActive) return false;
 
-    const dangerLevel = this.calculateDangerLevel(state.balls, player.position);
     const lowHealth = player.health < 35;
 
     return dangerLevel > 0.7 || lowHealth;

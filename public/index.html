@@ -24,7 +24,7 @@
     }
 
     .container {
-      max-width: 900px;
+      max-width: 1200px;
       width: 100%;
     }
 
@@ -42,6 +42,19 @@
       text-align: center;
       color: #a0a0a0;
       margin-bottom: 20px;
+    }
+
+    .game-layout {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 1100px) {
+      .game-layout {
+        grid-template-columns: 1fr;
+      }
     }
 
     .game-wrapper {
@@ -106,6 +119,27 @@
       box-shadow: 0 5px 20px rgba(0, 184, 148, 0.4);
     }
 
+    .btn-warning {
+      background: linear-gradient(45deg, #fdcb6e, #e17055);
+      color: white;
+    }
+
+    .btn-warning:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 5px 20px rgba(253, 203, 110, 0.4);
+    }
+
+    .btn-danger {
+      background: linear-gradient(45deg, #e94560, #d63031);
+      color: white;
+      animation: blink 1s infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.7; }
+    }
+
     .stats {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
@@ -130,6 +164,14 @@
       font-size: 20px;
       font-weight: bold;
       color: #55efc4;
+    }
+
+    .stat-value.warning {
+      color: #fdcb6e;
+    }
+
+    .stat-value.danger {
+      color: #e94560;
     }
 
     .health-bar {
@@ -248,6 +290,196 @@
       font-weight: bold;
       margin-bottom: 20px;
     }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .panel {
+      background: #0f0f23;
+      border-radius: 12px;
+      padding: 15px;
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+    }
+
+    .panel-title {
+      font-size: 14px;
+      font-weight: bold;
+      color: #888;
+      margin-bottom: 10px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .performance-metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .metric-item {
+      background: #16213e;
+      padding: 8px;
+      border-radius: 6px;
+      font-size: 11px;
+    }
+
+    .metric-label {
+      color: #888;
+      font-size: 10px;
+      margin-bottom: 2px;
+    }
+
+    .metric-value {
+      font-weight: bold;
+      color: #55efc4;
+      font-size: 14px;
+    }
+
+    .metric-value.warning {
+      color: #fdcb6e;
+    }
+
+    .metric-value.danger {
+      color: #e94560;
+    }
+
+    .alerts-container {
+      max-height: 300px;
+      overflow-y: auto;
+    }
+
+    .alert-item {
+      background: #16213e;
+      padding: 10px;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      border-left: 3px solid #55efc4;
+      animation: slideIn 0.3s ease;
+    }
+
+    @keyframes slideIn {
+      from { transform: translateX(20px); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+
+    .alert-item.warning {
+      border-left-color: #fdcb6e;
+      background: #2d2a1e;
+    }
+
+    .alert-item.error {
+      border-left-color: #e94560;
+      background: #2d1e1e;
+    }
+
+    .alert-item.critical {
+      border-left-color: #ff0000;
+      background: #3d1a1a;
+      animation: criticalPulse 0.5s ease;
+    }
+
+    @keyframes criticalPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.02); }
+    }
+
+    .alert-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+
+    .alert-type {
+      font-weight: bold;
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+
+    .alert-time {
+      font-size: 10px;
+      color: #888;
+    }
+
+    .alert-message {
+      color: #ccc;
+      line-height: 1.4;
+    }
+
+    .control-status {
+      background: #16213e;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      text-align: center;
+    }
+
+    .control-status.ai {
+      border: 2px solid #00b894;
+    }
+
+    .control-status.client {
+      border: 2px solid #e94560;
+      animation: statusBlink 1s infinite;
+    }
+
+    @keyframes statusBlink {
+      0%, 100% { border-color: #e94560; }
+      50% { border-color: #ff6b6b; }
+    }
+
+    .control-status-text {
+      font-weight: bold;
+      font-size: 14px;
+    }
+
+    .control-status.ai .control-status-text {
+      color: #00b894;
+    }
+
+    .control-status.client .control-status-text {
+      color: #e94560;
+    }
+
+    .control-hint {
+      font-size: 11px;
+      color: #888;
+      margin-top: 4px;
+    }
+
+    .time-bar {
+      width: 100%;
+      height: 4px;
+      background: #2a2a4a;
+      border-radius: 2px;
+      overflow: hidden;
+      margin-top: 10px;
+    }
+
+    .time-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #00b894, #55efc4);
+      transition: width 0.02s linear;
+    }
+
+    .time-fill.warning {
+      background: linear-gradient(90deg, #fdcb6e, #e17055);
+    }
+
+    .time-fill.danger {
+      background: linear-gradient(90deg, #e94560, #d63031);
+    }
+
+    .no-alerts {
+      color: #666;
+      text-align: center;
+      padding: 20px;
+      font-size: 12px;
+    }
   </style>
 </head>
 <body>
@@ -258,42 +490,106 @@
       <span id="statusText">未连接</span>
     </p>
 
-    <div class="game-wrapper">
-      <div class="stats">
-        <div class="stat-card">
-          <div class="stat-label">分数</div>
-          <div class="stat-value" id="score">0</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">生命值</div>
-          <div class="stat-value" id="health">100</div>
-          <div class="health-bar">
-            <div class="health-fill" id="healthFill" style="width: 100%"></div>
+    <div class="game-layout">
+      <div class="game-wrapper">
+        <div class="stats">
+          <div class="stat-card">
+            <div class="stat-label">分数</div>
+            <div class="stat-value" id="score">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">生命值</div>
+            <div class="stat-value" id="health">100</div>
+            <div class="health-bar">
+              <div class="health-fill" id="healthFill" style="width: 100%"></div>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">帧数</div>
+            <div class="stat-value" id="frame">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">小球数量</div>
+            <div class="stat-value" id="ballCount">0</div>
           </div>
         </div>
-        <div class="stat-card">
-          <div class="stat-label">帧数</div>
-          <div class="stat-value" id="frame">0</div>
+
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+        <div class="time-bar">
+          <div class="time-fill" id="frameTimeFill" style="width: 0%"></div>
         </div>
-        <div class="stat-card">
-          <div class="stat-label">小球数量</div>
-          <div class="stat-value" id="ballCount">0</div>
+
+        <div class="powerups">
+          <div class="powerup shield" id="shieldStatus">🛡️ 防护罩</div>
+          <div class="powerup machinegun" id="machineGunStatus">🔫 机关枪</div>
+          <div class="powerup exclamation" id="exclamationStatus">❗ 惊叹号</div>
+        </div>
+
+        <div class="controls">
+          <button class="btn-primary" id="startBtn">开始 AI 游戏</button>
+          <button class="btn-secondary" id="pauseBtn">暂停</button>
+          <button class="btn-secondary" id="restartBtn">重新开始</button>
+          <button class="btn-success" id="toggleAIBtn">AI: 开启</button>
         </div>
       </div>
 
-      <canvas id="gameCanvas" width="800" height="600"></canvas>
+      <div class="sidebar">
+        <div class="panel">
+          <div class="panel-title">控制状态</div>
+          <div class="control-status ai" id="controlStatus">
+            <div class="control-status-text" id="controlStatusText">🤖 AI 控制中</div>
+            <div class="control-hint" id="controlHint">AI 正在自动决策</div>
+          </div>
+          <button class="btn-danger" id="resumeAIBtn" style="display: none; width: 100%; margin-top: 10px;">
+            恢复 AI 控制
+          </button>
+        </div>
 
-      <div class="powerups">
-        <div class="powerup shield" id="shieldStatus">🛡️ 防护罩</div>
-        <div class="powerup machinegun" id="machineGunStatus">🔫 机关枪</div>
-        <div class="powerup exclamation" id="exclamationStatus">❗ 惊叹号</div>
-      </div>
+        <div class="panel">
+          <div class="panel-title">性能指标</div>
+          <div class="performance-metrics">
+            <div class="metric-item">
+              <div class="metric-label">帧耗时</div>
+              <div class="metric-value" id="metricFrameTime">0ms</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">AI 决策</div>
+              <div class="metric-value" id="metricAITime">0ms</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">碰撞检测</div>
+              <div class="metric-value" id="metricCollisionTime">0ms</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">碰撞次数</div>
+              <div class="metric-value" id="metricCollisionChecks">0</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">子弹数量</div>
+              <div class="metric-value" id="metricBulletCount">0</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">道具数量</div>
+              <div class="metric-value" id="metricItemCount">0</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">平均帧时</div>
+              <div class="metric-value" id="metricAvgFrameTime">0ms</div>
+            </div>
+            <div class="metric-item">
+              <div class="metric-label">超时次数</div>
+              <div class="metric-value" id="metricTimeoutCount">0</div>
+            </div>
+          </div>
+        </div>
 
-      <div class="controls">
-        <button class="btn-primary" id="startBtn">开始 AI 游戏</button>
-        <button class="btn-secondary" id="pauseBtn">暂停</button>
-        <button class="btn-secondary" id="restartBtn">重新开始</button>
-        <button class="btn-success" id="toggleAIBtn">AI: 开启</button>
+        <div class="panel">
+          <div class="panel-title">告警日志</div>
+          <div class="alerts-container" id="alertsContainer">
+            <div class="no-alerts">暂无告警</div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

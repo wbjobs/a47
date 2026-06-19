@@ -2,7 +2,7 @@ import * as WebSocket from 'ws';
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { GameSession } from './gameSession';
+import { GameSession, PerformanceMetrics, AlertEvent } from './gameSession';
 import { GameState } from '../game/types';
 
 interface ClientMessage {
@@ -114,6 +114,15 @@ export class AIServer {
       case 'player_input':
         this.handlePlayerInput(ws, msg.data);
         break;
+      case 'request_ai_control':
+        this.handleRequestAIControl(ws);
+        break;
+      case 'get_metrics':
+        this.handleGetMetrics(ws);
+        break;
+      case 'get_alerts':
+        this.handleGetAlerts(ws);
+        break;
       default:
         this.sendError(ws, `Unknown message type: ${msg.type}`);
     }
@@ -141,14 +150,25 @@ export class AIServer {
       sessionId,
       width,
       height,
-      onStateUpdate: (state: GameState) => {
+      onStateUpdate: (state: GameState, metrics: PerformanceMetrics) => {
         if (ws.readyState === WebSocket.OPEN) {
           this.sendState(ws, state);
+          this.sendMetrics(ws, metrics);
+
+          const clientControlled = session.isClientControlled();
+          if (clientControlled) {
+            this.sendClientTakeover(ws, metrics);
+          }
         }
       },
       onGameOver: (state: GameState) => {
         if (ws.readyState === WebSocket.OPEN) {
           this.sendGameOver(ws, state);
+        }
+      },
+      onAlert: (alert: AlertEvent) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          this.sendAlert(ws, alert);
         }
       },
     });
@@ -163,6 +183,7 @@ export class AIServer {
       data: {
         sessionId,
         aiEnabled: session.isAIEnabled(),
+        frameInterval: 20,
       },
     });
 
@@ -184,6 +205,7 @@ export class AIServer {
         data: {
           sessionId,
           frameCount: session.getRecorder().getRecordCount(),
+          averageFrameTime: session.getAverageFrameTime(),
         },
       });
     }
@@ -237,7 +259,70 @@ export class AIServer {
       session.setAIEnabled(data?.enabled ?? true);
       this.sendMessage(ws, {
         type: 'ai_status',
-        data: { enabled: session.isAIEnabled() },
+        data: {
+          enabled: session.isAIEnabled(),
+          clientControlled: session.isClientControlled(),
+        },
+      });
+    }
+  }
+
+  private handleRequestAIControl(ws: WebSocket): void {
+    const sessionId = this.clientSessions.get(ws);
+    if (!sessionId) return;
+
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.setClientControlled(false);
+      session.setAIEnabled(true);
+      this.sendMessage(ws, {
+        type: 'ai_control_resumed',
+        data: {
+          enabled: true,
+          clientControlled: false,
+        },
+      });
+      console.log(`AI control resumed for session ${sessionId}`);
+    }
+  }
+
+  private handleGetMetrics(ws: WebSocket): void {
+    const sessionId = this.clientSessions.get(ws);
+    if (!sessionId) {
+      this.sendError(ws, 'No active session');
+      return;
+    }
+
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      const metrics = session.getLastMetrics();
+      this.sendMessage(ws, {
+        type: 'metrics_data',
+        data: {
+          current: metrics,
+          averageFrameTime: session.getAverageFrameTime(),
+          clientControlled: session.isClientControlled(),
+        },
+      });
+    }
+  }
+
+  private handleGetAlerts(ws: WebSocket): void {
+    const sessionId = this.clientSessions.get(ws);
+    if (!sessionId) {
+      this.sendError(ws, 'No active session');
+      return;
+    }
+
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      const alerts = session.getAlerts();
+      this.sendMessage(ws, {
+        type: 'alerts_data',
+        data: {
+          alerts: alerts.slice(-20),
+          total: alerts.length,
+        },
       });
     }
   }
@@ -309,6 +394,31 @@ export class AIServer {
     this.sendMessage(ws, {
       type: 'game_state',
       data: state,
+    });
+  }
+
+  private sendMetrics(ws: WebSocket, metrics: PerformanceMetrics): void {
+    this.sendMessage(ws, {
+      type: 'performance_metrics',
+      data: metrics,
+    });
+  }
+
+  private sendAlert(ws: WebSocket, alert: AlertEvent): void {
+    this.sendMessage(ws, {
+      type: 'alert',
+      data: alert,
+    });
+  }
+
+  private sendClientTakeover(ws: WebSocket, metrics: PerformanceMetrics): void {
+    this.sendMessage(ws, {
+      type: 'client_takeover',
+      data: {
+        reason: 'ai_timeout',
+        consecutiveTimeouts: 3,
+        metrics,
+      },
     });
   }
 

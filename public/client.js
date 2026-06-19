@@ -4,14 +4,25 @@ class GameClient {
     this.connected = false;
     this.gameState = null;
     this.aiEnabled = true;
+    this.clientControlled = false;
+    this.sessionId = null;
+    this.alerts = [];
+    this.timeoutCount = 0;
+    this.averageFrameTime = 0;
+    this.lastFrameTime = 0;
+    this.keys = {};
+    this.localPlayerDirection = { x: 0, y: 0 };
+    this.frameTimeoutThreshold = 20;
+    this.serverTimedOut = false;
+    this.lastServerUpdate = 0;
+    this.localSimulationRunning = false;
+
     this.canvas = document.getElementById('gameCanvas');
     this.ctx = this.canvas.getContext('2d');
-    this.sessionId = null;
-    this.latency = 0;
-    this.lastPingTime = 0;
 
     this.initEventListeners();
     this.connect();
+    this.startLocalGameLoop();
   }
 
   initEventListeners() {
@@ -22,6 +33,16 @@ class GameClient {
     document.getElementById('playAgainBtn').addEventListener('click', () => {
       document.getElementById('gameOverOverlay').classList.remove('active');
       this.restartGame();
+    });
+    document.getElementById('resumeAIBtn').addEventListener('click', () => this.resumeAIControl());
+
+    document.addEventListener('keydown', (e) => this.handleKeyDown(e));
+    document.addEventListener('keyup', (e) => this.handleKeyUp(e));
+
+    window.addEventListener('focus', () => {
+      if (this.serverTimedOut && this.connected) {
+        this.send({ type: 'get_state' });
+      }
     });
   }
 
@@ -35,12 +56,15 @@ class GameClient {
 
     this.ws.onopen = () => {
       this.connected = true;
+      this.serverTimedOut = false;
       this.updateStatus('connected', '已连接');
     };
 
     this.ws.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data);
+        this.lastServerUpdate = Date.now();
+        this.serverTimedOut = false;
         this.handleMessage(message);
       } catch (e) {
         console.error('Failed to parse message:', e);
@@ -63,6 +87,15 @@ class GameClient {
       case 'game_state':
         this.handleGameState(message.data);
         break;
+      case 'performance_metrics':
+        this.handlePerformanceMetrics(message.data);
+        break;
+      case 'alert':
+        this.handleAlert(message.data);
+        break;
+      case 'client_takeover':
+        this.handleClientTakeover(message.data);
+        break;
       case 'session_started':
         this.sessionId = message.data.sessionId;
         this.aiEnabled = message.data.aiEnabled;
@@ -70,16 +103,34 @@ class GameClient {
         break;
       case 'session_stopped':
         console.log('Session stopped, frames recorded:', message.data.frameCount);
+        this.averageFrameTime = message.data.averageFrameTime;
         break;
       case 'session_restarted':
-        console.log('Session restarted');
+        this.clientControlled = false;
+        this.timeoutCount = 0;
+        this.updateControlStatus();
         break;
       case 'game_over':
         this.handleGameOver(message.data);
         break;
       case 'ai_status':
         this.aiEnabled = message.data.enabled;
+        this.clientControlled = message.data.clientControlled || false;
         this.updateAIButton();
+        this.updateControlStatus();
+        break;
+      case 'ai_control_resumed':
+        this.clientControlled = false;
+        this.aiEnabled = message.data.enabled;
+        this.updateAIButton();
+        this.updateControlStatus();
+        this.addAlert({
+          id: 'local_' + Date.now(),
+          type: 'info',
+          severity: 'info',
+          message: 'AI 控制已恢复',
+          timestamp: Date.now(),
+        });
         break;
       case 'paused':
         document.getElementById('pauseBtn').textContent = '继续';
@@ -100,6 +151,39 @@ class GameClient {
     this.updatePowerups(state.player);
   }
 
+  handlePerformanceMetrics(metrics) {
+    this.lastFrameTime = metrics.totalFrameTime;
+    this.averageFrameTime = metrics.totalFrameTime * 0.1 + this.averageFrameTime * 0.9;
+
+    if (metrics.aiTimeout || metrics.frameTimeout) {
+      this.timeoutCount++;
+    }
+
+    this.updatePerformanceMetrics(metrics);
+    this.updateFrameTimeBar(metrics.totalFrameTime);
+  }
+
+  handleAlert(alert) {
+    this.addAlert(alert);
+
+    if (alert.severity === 'critical') {
+      console.warn('CRITICAL ALERT:', alert.message);
+    }
+  }
+
+  handleClientTakeover(data) {
+    this.clientControlled = true;
+    this.updateControlStatus();
+
+    this.addAlert({
+      id: 'takeover_' + Date.now(),
+      type: 'ai_takeover',
+      severity: 'critical',
+      message: `AI 连续 ${data.consecutiveTimeouts} 帧超时，已切换到本地控制模式。使用 WASD 或方向键移动。`,
+      timestamp: Date.now(),
+    });
+  }
+
   handleGameOver(data) {
     document.getElementById('finalScore').textContent = data.score;
     document.getElementById('gameOverOverlay').classList.add('active');
@@ -113,28 +197,62 @@ class GameClient {
     document.getElementById('ballCount').textContent = state.balls.length;
   }
 
+  updatePerformanceMetrics(metrics) {
+    const frameTimeEl = document.getElementById('metricFrameTime');
+    const aiTimeEl = document.getElementById('metricAITime');
+    const collisionTimeEl = document.getElementById('metricCollisionTime');
+    const collisionChecksEl = document.getElementById('metricCollisionChecks');
+    const bulletCountEl = document.getElementById('metricBulletCount');
+    const itemCountEl = document.getElementById('metricItemCount');
+    const avgFrameTimeEl = document.getElementById('metricAvgFrameTime');
+    const timeoutCountEl = document.getElementById('metricTimeoutCount');
+
+    frameTimeEl.textContent = `${metrics.totalFrameTime.toFixed(1)}ms`;
+    frameTimeEl.className = 'metric-value';
+    if (metrics.totalFrameTime > 20) frameTimeEl.classList.add('danger');
+    else if (metrics.totalFrameTime > 16) frameTimeEl.classList.add('warning');
+
+    aiTimeEl.textContent = `${metrics.aiDecisionTime.toFixed(1)}ms`;
+    aiTimeEl.className = 'metric-value';
+    if (metrics.aiDecisionTime > 15) aiTimeEl.classList.add('danger');
+    else if (metrics.aiDecisionTime > 12) aiTimeEl.classList.add('warning');
+
+    collisionTimeEl.textContent = `${metrics.collisionTime.toFixed(1)}ms`;
+    collisionChecksEl.textContent = metrics.collisionChecks;
+    bulletCountEl.textContent = metrics.bulletCount;
+    itemCountEl.textContent = metrics.itemCount;
+
+    avgFrameTimeEl.textContent = `${this.averageFrameTime.toFixed(1)}ms`;
+    avgFrameTimeEl.className = 'metric-value';
+    if (this.averageFrameTime > 20) avgFrameTimeEl.classList.add('danger');
+    else if (this.averageFrameTime > 16) avgFrameTimeEl.classList.add('warning');
+
+    timeoutCountEl.textContent = this.timeoutCount;
+    if (this.timeoutCount > 0) timeoutCountEl.classList.add('warning');
+    if (this.timeoutCount > 10) {
+      timeoutCountEl.classList.remove('warning');
+      timeoutCountEl.classList.add('danger');
+    }
+  }
+
+  updateFrameTimeBar(frameTime) {
+    const fill = document.getElementById('frameTimeFill');
+    const percentage = Math.min(100, (frameTime / 20) * 100);
+    fill.style.width = `${percentage}%`;
+
+    fill.className = 'time-fill';
+    if (frameTime > 20) fill.classList.add('danger');
+    else if (frameTime > 16) fill.classList.add('warning');
+  }
+
   updatePowerups(player) {
     const shieldEl = document.getElementById('shieldStatus');
     const machineGunEl = document.getElementById('machineGunStatus');
     const exclamationEl = document.getElementById('exclamationStatus');
 
-    if (player.shieldActive) {
-      shieldEl.classList.add('active');
-    } else {
-      shieldEl.classList.remove('active');
-    }
-
-    if (player.machineGunActive) {
-      machineGunEl.classList.add('active');
-    } else {
-      machineGunEl.classList.remove('active');
-    }
-
-    if (player.exclamationMarkActive) {
-      exclamationEl.classList.add('active');
-    } else {
-      exclamationEl.classList.remove('active');
-    }
+    shieldEl.classList.toggle('active', player.shieldActive);
+    machineGunEl.classList.toggle('active', player.machineGunActive);
+    exclamationEl.classList.toggle('active', player.exclamationMarkActive);
   }
 
   updateStatus(status, text) {
@@ -152,8 +270,168 @@ class GameClient {
     btn.className = this.aiEnabled ? 'btn-success' : 'btn-secondary';
   }
 
+  updateControlStatus() {
+    const statusEl = document.getElementById('controlStatus');
+    const statusTextEl = document.getElementById('controlStatusText');
+    const hintEl = document.getElementById('controlHint');
+    const resumeBtn = document.getElementById('resumeAIBtn');
+
+    if (this.clientControlled) {
+      statusEl.className = 'control-status client';
+      statusTextEl.textContent = '🎮 本地控制';
+      hintEl.textContent = '使用 WASD 或方向键移动';
+      resumeBtn.style.display = 'block';
+    } else if (this.aiEnabled) {
+      statusEl.className = 'control-status ai';
+      statusTextEl.textContent = '🤖 AI 控制中';
+      hintEl.textContent = 'AI 正在自动决策';
+      resumeBtn.style.display = 'none';
+    } else {
+      statusEl.className = 'control-status';
+      statusTextEl.textContent = '⏸️ 已暂停';
+      hintEl.textContent = 'AI 已关闭';
+      resumeBtn.style.display = 'none';
+    }
+  }
+
+  addAlert(alert) {
+    this.alerts.unshift(alert);
+    if (this.alerts.length > 50) {
+      this.alerts.pop();
+    }
+    this.renderAlerts();
+  }
+
+  renderAlerts() {
+    const container = document.getElementById('alertsContainer');
+
+    if (this.alerts.length === 0) {
+      container.innerHTML = '<div class="no-alerts">暂无告警</div>';
+      return;
+    }
+
+    container.innerHTML = this.alerts.map(alert => {
+      const time = new Date(alert.timestamp || Date.now());
+      const timeStr = time.toLocaleTimeString();
+
+      let typeLabel = 'INFO';
+      switch (alert.type) {
+        case 'ai_timeout': typeLabel = 'AI 超时'; break;
+        case 'frame_timeout': typeLabel = '帧超时'; break;
+        case 'performance_warning': typeLabel = '性能警告'; break;
+        case 'ai_takeover': typeLabel = '强制接管'; break;
+        default: typeLabel = alert.type;
+      }
+
+      return `
+        <div class="alert-item ${alert.severity || 'info'}">
+          <div class="alert-header">
+            <span class="alert-type">${typeLabel}</span>
+            <span class="alert-time">${timeStr}</span>
+          </div>
+          <div class="alert-message">${alert.message}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  handleKeyDown(e) {
+    this.keys[e.key.toLowerCase()] = true;
+    this.updateLocalDirection();
+
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+    }
+  }
+
+  handleKeyUp(e) {
+    this.keys[e.key.toLowerCase()] = false;
+    this.updateLocalDirection();
+  }
+
+  updateLocalDirection() {
+    let dx = 0;
+    let dy = 0;
+
+    if (this.keys['w'] || this.keys['arrowup']) dy -= 1;
+    if (this.keys['s'] || this.keys['arrowdown']) dy += 1;
+    if (this.keys['a'] || this.keys['arrowleft']) dx -= 1;
+    if (this.keys['d'] || this.keys['arrowright']) dx += 1;
+
+    const len = Math.sqrt(dx * dx + dy * dy);
+    if (len > 0) {
+      dx /= len;
+      dy /= len;
+    }
+
+    this.localPlayerDirection = { x: dx, y: dy };
+
+    if (this.clientControlled && this.connected) {
+      this.send({
+        type: 'player_input',
+        data: { x: dx, y: dy },
+      });
+    }
+  }
+
+  startLocalGameLoop() {
+    const loop = () => {
+      if (!this.gameState || !this.connected) {
+        requestAnimationFrame(loop);
+        return;
+      }
+
+      const now = Date.now();
+      const timeSinceLastUpdate = now - this.lastServerUpdate;
+
+      if (timeSinceLastUpdate > 100 && !this.serverTimedOut) {
+        this.serverTimedOut = true;
+        this.addAlert({
+          id: 'server_timeout_' + now,
+          type: 'performance_warning',
+          severity: 'warning',
+          message: `服务器响应延迟 ${timeSinceLastUpdate}ms，可能出现网络问题`,
+          timestamp: now,
+        });
+      }
+
+      if (this.clientControlled || this.serverTimedOut) {
+        this.localSimulation();
+      }
+
+      this.render();
+      requestAnimationFrame(loop);
+    };
+
+    requestAnimationFrame(loop);
+  }
+
+  localSimulation() {
+    if (!this.gameState || this.gameState.gameOver) return;
+
+    const state = this.gameState;
+    const player = state.player;
+    const speed = player.speed;
+    const dir = this.clientControlled ? this.localPlayerDirection : player.direction;
+
+    let newX = player.position.x + dir.x * speed;
+    let newY = player.position.y + dir.y * speed;
+
+    newX = Math.max(player.radius, Math.min(state.width - player.radius, newX));
+    newY = Math.max(player.radius, Math.min(state.height - player.radius, newY));
+
+    player.position.x = newX;
+    player.position.y = newY;
+  }
+
   startGame() {
     if (!this.connected) return;
+
+    this.alerts = [];
+    this.timeoutCount = 0;
+    this.clientControlled = false;
+    this.renderAlerts();
+    this.updateControlStatus();
 
     this.send({
       type: 'start',
@@ -167,7 +445,7 @@ class GameClient {
   togglePause() {
     if (!this.connected || !this.sessionId) return;
 
-    const btn = document.getElementById('pauseBtn');
+ const btn = document.getElementById('pauseBtn');
     if (btn.textContent === '暂停') {
       this.send({ type: 'pause' });
     } else {
@@ -181,6 +459,12 @@ class GameClient {
       return;
     }
 
+    this.alerts = [];
+    this.timeoutCount = 0;
+    this.clientControlled = false;
+    this.renderAlerts();
+    this.updateControlStatus();
+
     if (this.sessionId) {
       this.send({ type: 'restart' });
     } else {
@@ -192,10 +476,20 @@ class GameClient {
     if (!this.connected || !this.sessionId) return;
 
     this.aiEnabled = !this.aiEnabled;
+    if (this.aiEnabled) {
+      this.clientControlled = false;
+    }
+
     this.send({
       type: 'set_ai_enabled',
       data: { enabled: this.aiEnabled },
     });
+  }
+
+  resumeAIControl() {
+    if (!this.connected || !this.sessionId) return;
+
+    this.send({ type: 'request_ai_control' });
   }
 
   send(message) {
@@ -219,6 +513,10 @@ class GameClient {
     this.drawBullets(state.bullets);
     this.drawBalls(state.balls);
     this.drawPlayer(state.player);
+
+    if (this.clientControlled) {
+      this.drawControlHint();
+    }
   }
 
   drawGrid() {
@@ -263,7 +561,7 @@ class GameClient {
 
     const gradient = ctx.createRadialGradient(x - 3, y - 3, 0, x, y, player.radius);
     gradient.addColorStop(0, '#55efc4');
-    gradient.addColorStop(1, '#00b894');
+    gradient.addColorStop(1, this.clientControlled ? '#fdcb6e' : '#00b894');
     ctx.fillStyle = gradient;
     ctx.beginPath();
     ctx.arc(x, y, player.radius, 0, Math.PI * 2);
@@ -419,6 +717,14 @@ class GameClient {
       ctx.arc(x, y, bullet.radius, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  drawControlHint() {
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(233, 69, 96, 0.8)';
+    ctx.font = 'bold 16px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('⚠️ AI 超时 - 使用 WASD/方向键控制', this.canvas.width / 2, 30);
   }
 }
 

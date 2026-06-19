@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Charles - AI 生存游戏</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 900px;
+      width: 100%;
+    }
+
+    h1 {
+      text-align: center;
+      font-size: 2.5em;
+      margin-bottom: 10px;
+      background: linear-gradient(45deg, #e94560, #0f3460);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .subtitle {
+      text-align: center;
+      color: #a0a0a0;
+      margin-bottom: 20px;
+    }
+
+    .game-wrapper {
+      background: #0f0f23;
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+    }
+
+    canvas {
+      display: block;
+      margin: 0 auto;
+      border: 2px solid #2a2a4a;
+      border-radius: 8px;
+      background: #1a1a2e;
+    }
+
+    .controls {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      margin-top: 20px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      padding: 12px 28px;
+      font-size: 16px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      font-weight: 600;
+    }
+
+    .btn-primary {
+      background: linear-gradient(45deg, #e94560, #ff6b6b);
+      color: white;
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 5px 20px rgba(233, 69, 96, 0.4);
+    }
+
+    .btn-secondary {
+      background: #2a2a4a;
+      color: white;
+    }
+
+    .btn-secondary:hover {
+      background: #3a3a5a;
+    }
+
+    .btn-success {
+      background: linear-gradient(45deg, #00b894, #55efc4);
+      color: white;
+    }
+
+    .btn-success:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 5px 20px rgba(0, 184, 148, 0.4);
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 15px;
+      margin-bottom: 15px;
+    }
+
+    .stat-card {
+      background: #16213e;
+      padding: 12px;
+      border-radius: 8px;
+      text-align: center;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: #888;
+      margin-bottom: 5px;
+    }
+
+    .stat-value {
+      font-size: 20px;
+      font-weight: bold;
+      color: #55efc4;
+    }
+
+    .health-bar {
+      width: 100%;
+      height: 8px;
+      background: #2a2a4a;
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 5px;
+    }
+
+    .health-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #e94560, #ff6b6b);
+      transition: width 0.3s ease;
+    }
+
+    .powerups {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      margin-top: 10px;
+    }
+
+    .powerup {
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      background: #2a2a4a;
+      opacity: 0.3;
+      transition: all 0.3s ease;
+    }
+
+    .powerup.active {
+      opacity: 1;
+    }
+
+    .powerup.shield {
+      background: linear-gradient(45deg, #0984e3, #74b9ff);
+    }
+
+    .powerup.machinegun {
+      background: linear-gradient(45deg, #fdcb6e, #e17055);
+    }
+
+    .powerup.exclamation {
+      background: linear-gradient(45deg, #6c5ce7, #a29bfe);
+    }
+
+    .connection-status {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 8px;
+    }
+
+    .status-connected {
+      background: #00b894;
+      box-shadow: 0 0 10px #00b894;
+    }
+
+    .status-disconnected {
+      background: #e94560;
+    }
+
+    .status-connecting {
+      background: #fdcb6e;
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    .game-over-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.8);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+
+    .game-over-overlay.active {
+      display: flex;
+    }
+
+    .game-over-content {
+      background: #16213e;
+      padding: 40px;
+      border-radius: 16px;
+      text-align: center;
+      animation: popIn 0.5s ease;
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0.5); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    .game-over-title {
+      font-size: 2em;
+      color: #e94560;
+      margin-bottom: 20px;
+    }
+
+    .final-score {
+      font-size: 3em;
+      color: #55efc4;
+      font-weight: bold;
+      margin-bottom: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>CHARLES</h1>
+    <p class="subtitle">
+      <span class="connection-status status-disconnected" id="statusDot"></span>
+      <span id="statusText">未连接</span>
+    </p>
+
+    <div class="game-wrapper">
+      <div class="stats">
+        <div class="stat-card">
+          <div class="stat-label">分数</div>
+          <div class="stat-value" id="score">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">生命值</div>
+          <div class="stat-value" id="health">100</div>
+          <div class="health-bar">
+            <div class="health-fill" id="healthFill" style="width: 100%"></div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">帧数</div>
+          <div class="stat-value" id="frame">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">小球数量</div>
+          <div class="stat-value" id="ballCount">0</div>
+        </div>
+      </div>
+
+      <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+      <div class="powerups">
+        <div class="powerup shield" id="shieldStatus">🛡️ 防护罩</div>
+        <div class="powerup machinegun" id="machineGunStatus">🔫 机关枪</div>
+        <div class="powerup exclamation" id="exclamationStatus">❗ 惊叹号</div>
+      </div>
+
+      <div class="controls">
+        <button class="btn-primary" id="startBtn">开始 AI 游戏</button>
+        <button class="btn-secondary" id="pauseBtn">暂停</button>
+        <button class="btn-secondary" id="restartBtn">重新开始</button>
+        <button class="btn-success" id="toggleAIBtn">AI: 开启</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="game-over-overlay" id="gameOverOverlay">
+    <div class="game-over-content">
+      <div class="game-over-title">游戏结束</div>
+      <div class="final-score" id="finalScore">0</div>
+      <button class="btn-primary" id="playAgainBtn">再来一局</button>
+    </div>
+  </div>
+
+  <script src="client.js"></script>
+</body>
+</html>
